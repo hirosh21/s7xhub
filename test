@@ -1,0 +1,1159 @@
+local RELAY_URL = "https://s7x-compat-relay.s7xengine.workers.dev/compat"
+local RELAY_PING = "https://s7x-compat-relay.s7xengine.workers.dev/ping"
+local CHECK_VERSION = "1.3"
+local S7X_BUILD = "1.38.3"
+local SEND_COOLDOWN = 30 * 60
+local TEST_DIR = "S7xCompatTest"
+
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local Stats = game:GetService("Stats")
+local LP = Players.LocalPlayer
+pcall(function()
+    game:GetService("StarterGui"):SetCore("SendNotification", { Title = "S7x", Text = "Compat check v1.3...", Duration = 6 })
+end)
+print("[S7x Compat] v1.3 started")
+
+local ENV = (function()
+    local ok, e = pcall(getfenv, 0)
+    if ok and type(e) == "table" then return e end
+    return _G
+end)()
+local GENV = ENV
+pcall(function()
+    local g = ENV.getgenv
+    if type(g) == "function" then GENV = g() end
+end)
+
+local function resolveIn(root, path)
+    local node = root
+    for part in string.gmatch(path, "[^%.]+") do
+        local t = type(node)
+        if t ~= "table" and t ~= "userdata" then return nil end
+        local ok, v = pcall(function() return node[part] end)
+        if not ok or v == nil then return nil end
+        node = v
+    end
+    return node
+end
+
+local function first(...)
+    for _, p in ipairs({ ... }) do
+        local v = resolveIn(ENV, p)
+        if v == nil and GENV ~= ENV then v = resolveIn(GENV, p) end
+        if v ~= nil then return v, p end
+    end
+    return nil
+end
+
+pcall(function()
+    local old = GENV.S7xCompatGui
+    if typeof(old) == "Instance" then old:Destroy() end
+end)
+GENV.S7xCompatRunning = nil
+
+local PT = false
+pcall(function()
+    local id = game:GetService("LocalizationService").RobloxLocaleId
+    PT = type(id) == "string" and string.sub(string.lower(id), 1, 2) == "pt"
+end)
+local TXT = PT and {
+    title = "S7x \226\128\162 LAUDO DE COMPATIBILIDADE",
+    testing = "Testando",
+    done = "Teste conclu\195\173do",
+    unc = "UNC",
+    s7x = "COMPATIBILIDADE S7X",
+    v_full = "TOTALMENTE COMPAT\195\141VEL",
+    v_part = "COMPAT\195\141VEL COM LIMITA\195\135\195\149ES",
+    v_bad = "N\195\131O RECOMENDADO",
+    v_block = "INCOMPAT\195\141VEL",
+    features = "RECURSOS DO S7X",
+    failed = "FUN\195\135\195\149ES UNC COM FALHA",
+    none = "Nenhuma",
+    sending = "Enviando laudo para a equipe S7x...",
+    sent = "Laudo enviado para a equipe S7x",
+    cooldown = "Laudo j\195\161 enviado h\195\161 pouco (1 envio a cada 30 min)",
+    sendfail = "N\195\163o foi poss\195\173vel enviar o laudo",
+    noreq = "Executor sem 'request': laudo n\195\163o enviado",
+    privacy = "Enviado: executor, resultados, dispositivo e seu usu\195\161rio do Roblox.",
+    copy = "COPIAR LAUDO",
+    copied = "COPIADO!",
+    close = "FECHAR",
+    device = "Dispositivo",
+    measuring = "Medindo FPS e mem\195\179ria...",
+} or {
+    title = "S7x \226\128\162 COMPATIBILITY REPORT",
+    testing = "Testing",
+    done = "Test finished",
+    unc = "UNC",
+    s7x = "S7X COMPATIBILITY",
+    v_full = "FULLY COMPATIBLE",
+    v_part = "COMPATIBLE WITH LIMITS",
+    v_bad = "NOT RECOMMENDED",
+    v_block = "INCOMPATIBLE",
+    features = "S7X FEATURES",
+    failed = "FAILED UNC FUNCTIONS",
+    none = "None",
+    sending = "Sending report to the S7x team...",
+    sent = "Report sent to the S7x team",
+    cooldown = "Report already sent recently (1 every 30 min)",
+    sendfail = "Could not send the report",
+    noreq = "Executor has no 'request': report not sent",
+    privacy = "Sent: executor, results, device and your Roblox username.",
+    copy = "COPY REPORT",
+    copied = "COPIED!",
+    close = "CLOSE",
+    device = "Device",
+    measuring = "Measuring FPS and memory...",
+}
+
+local TESTS = {}
+local function add(cat, names, test, timeout)
+    if type(names) == "string" then names = { names } end
+    table.insert(TESTS, { cat = cat, names = names, name = names[1], test = test, timeout = timeout })
+end
+local function fn(...) return (first(...)) end
+
+local function findLocalScript()
+    local found = nil
+    pcall(function()
+        local char = LP.Character
+        if char then
+            local a = char:FindFirstChild("Animate")
+            if a and a:IsA("LocalScript") then found = a end
+        end
+        if not found then
+            local ps = LP:FindFirstChildOfClass("PlayerScripts")
+            if ps then
+                for _, d in ipairs(ps:GetDescendants()) do
+                    if d:IsA("LocalScript") then found = d break end
+                end
+            end
+        end
+    end)
+    return found
+end
+
+add("Closures", "checkcaller", function(f) return f() == true end)
+add("Closures", "clonefunction", function(f)
+    local function a() return "S7x" end
+    local b = f(a)
+    return b() == "S7x" and b ~= a
+end)
+add("Closures", "getcallingscript", function(f) local s = f() return s == nil or typeof(s) == "Instance" end)
+add("Closures", { "hookfunction", "replaceclosure", "detour_function" }, function(f)
+    local function target() return "a" end
+    local old = f(target, function() return "b" end)
+    return target() == "b" and old() == "a"
+end)
+add("Closures", { "iscclosure", "is_c_closure" }, function(f) return f(print) == true and f(function() end) == false end)
+add("Closures", { "islclosure", "is_l_closure" }, function(f) return f(function() end) == true and f(print) == false end)
+add("Closures", { "isexecutorclosure", "checkclosure", "isourclosure" }, function(f)
+    return f(function() end) == true and f(print) == false
+end)
+add("Closures", "loadstring", function(f)
+    local chunk = f("return 7 * 6")
+    return type(chunk) == "function" and chunk() == 42
+end)
+add("Closures", "newcclosure", function(f)
+    local c = f(function() return "S7x" end)
+    local isC = fn("iscclosure")
+    return c() == "S7x" and (not isC or isC(c) == true)
+end)
+
+add("Metatable", "getrawmetatable", function(f)
+    local mt = f(game)
+    return type(mt) == "table" and mt.__index ~= nil
+end)
+add("Metatable", "setrawmetatable", function(f)
+    local o = setmetatable({}, { __metatable = "locked" })
+    f(o, { __index = function() return "S7x" end })
+    return o.anything == "S7x"
+end)
+add("Metatable", "hookmetamethod", function(f)
+    local nc = fn("newcclosure") or function(x) return x end
+    local obj = setmetatable({}, { __index = nc(function() return false end), __metatable = "locked" })
+    local old = f(obj, "__index", function() return true end)
+    return obj.test == true and old() == false
+end)
+add("Metatable", "getnamecallmethod", function(f)
+    local hm = fn("hookmetamethod")
+    if not hm then return "skip" end
+    local nc = fn("newcclosure") or function(x) return x end
+    local method, ref = nil, nil
+    ref = hm(game, "__namecall", nc(function(...)
+        if not method then method = f() end
+        return ref(...)
+    end))
+    game:GetService("Lighting")
+    hm(game, "__namecall", ref)
+    return method == "GetService"
+end)
+add("Metatable", "isreadonly", function(f)
+    local t = table.freeze({})
+    return f(t) == true and f({}) == false
+end)
+add("Metatable", { "setreadonly", "make_writeable" }, function(f)
+    local t = table.freeze({})
+    f(t, false)
+    t.x = 1
+    return t.x == 1
+end)
+
+add("Environment", "getgenv", function(f)
+    local e = f()
+    e.__S7xProbe = true
+    local ok = e.__S7xProbe == true
+    e.__S7xProbe = nil
+    return type(e) == "table" and ok
+end)
+add("Environment", "getrenv", function(f) local e = f() return type(e) == "table" and e.game == game end)
+add("Environment", "getsenv", function(f)
+    local ls = findLocalScript()
+    if not ls then return "skip" end
+    return type(f(ls)) == "table"
+end)
+add("Environment", "getgc", function(f) local t = f() return type(t) == "table" and #t > 0 end, 8)
+add("Environment", { "getreg", "debug.getregistry" }, function(f) return type(f()) == "table" end)
+add("Environment", "getinstances", function(f) local t = f() return type(t) == "table" and #t > 0 end, 8)
+add("Environment", "getnilinstances", function(f) return type(f()) == "table" end)
+add("Environment", "getscripts", function(f) return type(f()) == "table" end)
+add("Environment", "getloadedmodules", function(f) return type(f()) == "table" end)
+add("Environment", "getrunningscripts", function(f) return type(f()) == "table" end)
+add("Environment", { "getthreadidentity", "getidentity", "getthreadcontext" }, function(f) return type(f()) == "number" end)
+add("Environment", { "setthreadidentity", "setidentity", "setthreadcontext" }, function(f)
+    f(3)
+    local g = fn("getthreadidentity", "getidentity", "getthreadcontext")
+    return (not g) or g() == 3
+end)
+
+add("Scripts", { "getscriptbytecode", "dumpstring" }, function(f)
+    local ls = findLocalScript()
+    if not ls then return "skip" end
+    return type(f(ls)) == "string"
+end)
+add("Scripts", "getscripthash", function(f)
+    local ls = findLocalScript()
+    if not ls then return "skip" end
+    return type(f(ls)) == "string"
+end)
+add("Scripts", "getscriptclosure", function(f)
+    local ls = findLocalScript()
+    if not ls then return "skip" end
+    return type(f(ls)) == "function"
+end)
+
+add("Instances", "getconnections", function(f)
+    local be = Instance.new("BindableEvent")
+    be.Event:Connect(function() end)
+    local c = f(be.Event)
+    be:Destroy()
+    return type(c) == "table" and #c >= 1
+end)
+add("Instances", "firesignal", function(f)
+    local be = Instance.new("BindableEvent")
+    local hit = false
+    be.Event:Connect(function() hit = true end)
+    f(be.Event)
+    task.wait()
+    be:Destroy()
+    return hit
+end)
+add("Instances", "cloneref", function(f)
+    local ws = game:GetService("Workspace")
+    local r = f(ws)
+    return r ~= nil and r.Name == ws.Name
+end)
+add("Instances", "compareinstances", function(f)
+    local ws = game:GetService("Workspace")
+    return f(ws, ws) == true
+end)
+add("Instances", { "gethui", "get_hidden_gui" }, function(f) return typeof(f()) == "Instance" end)
+add("Instances", "gethiddenproperty", function(f)
+    local fire = Instance.new("Fire")
+    local v = f(fire, "size_xml")
+    fire:Destroy()
+    return v == 5
+end)
+add("Instances", "sethiddenproperty", function(f)
+    local fire = Instance.new("Fire")
+    f(fire, "size_xml", 10)
+    local g = fn("gethiddenproperty")
+    local ok = (not g) or g(fire, "size_xml") == 10
+    fire:Destroy()
+    return ok
+end)
+add("Instances", "isscriptable", function(f)
+    local fire = Instance.new("Fire")
+    local r = f(fire, "size_xml")
+    fire:Destroy()
+    return r == false
+end)
+add("Instances", "getcallbackvalue", function(f)
+    local bf = Instance.new("BindableFunction")
+    local cb = function() end
+    bf.OnInvoke = cb
+    local r = f(bf, "OnInvoke")
+    bf:Destroy()
+    return r == cb
+end)
+
+add("Instances", "fireclickdetector")
+add("Instances", "fireproximityprompt")
+add("Instances", "firetouchinterest")
+
+add("Filesystem", "makefolder", function(f)
+    f(TEST_DIR)
+    local isf = fn("isfolder")
+    return (not isf) or isf(TEST_DIR) == true
+end)
+add("Filesystem", "isfolder", function(f) return f(TEST_DIR) == true and f(TEST_DIR .. "/nope") == false end)
+add("Filesystem", "writefile", function(f)
+    f(TEST_DIR .. "/a.txt", "S7x")
+    local rf = fn("readfile")
+    return (not rf) or rf(TEST_DIR .. "/a.txt") == "S7x"
+end)
+add("Filesystem", "readfile", function(f) return f(TEST_DIR .. "/a.txt") == "S7x" end)
+add("Filesystem", "appendfile", function(f)
+    f(TEST_DIR .. "/a.txt", "!")
+    local rf = fn("readfile")
+    return (not rf) or rf(TEST_DIR .. "/a.txt") == "S7x!"
+end)
+add("Filesystem", "isfile", function(f) return f(TEST_DIR .. "/a.txt") == true and f(TEST_DIR .. "/nope.txt") == false end)
+add("Filesystem", "listfiles", function(f)
+    local l = f(TEST_DIR)
+    return type(l) == "table" and #l >= 1
+end)
+add("Filesystem", "loadfile", function(f)
+    local wf = fn("writefile")
+    if not wf then return false end
+    wf(TEST_DIR .. "/b.lua", "return 7 * 6")
+    local chunk = f(TEST_DIR .. "/b.lua")
+    return type(chunk) == "function" and chunk() == 42
+end)
+add("Filesystem", "dofile", function(f)
+    local wf = fn("writefile")
+    if not wf then return false end
+    wf(TEST_DIR .. "/c.lua", "getgenv().__S7xDofile = 42")
+    f(TEST_DIR .. "/c.lua")
+    local ok = GENV.__S7xDofile == 42
+    GENV.__S7xDofile = nil
+    return ok
+end)
+add("Filesystem", "getcustomasset", function(f)
+    local wf = fn("writefile")
+    if not wf then return false end
+    wf(TEST_DIR .. "/asset.txt", "S7x")
+    local id = f(TEST_DIR .. "/asset.txt")
+    return type(id) == "string" and string.find(id, "rbxasset") ~= nil
+end)
+add("Filesystem", "delfile", function(f)
+    f(TEST_DIR .. "/a.txt")
+    local isf = fn("isfile")
+    return (not isf) or isf(TEST_DIR .. "/a.txt") == false
+end)
+add("Filesystem", "delfolder", function(f)
+    f(TEST_DIR)
+    local isf = fn("isfolder")
+    return (not isf) or isf(TEST_DIR) == false
+end)
+
+add("Network", { "request", "http_request", "syn.request", "http.request", "fluxus.request" }, function(f)
+    local res = f({ Url = RELAY_PING, Method = "GET" })
+    return type(res) == "table" and (res.StatusCode ~= nil or res.Status ~= nil)
+end, 10)
+add("Network", { "setclipboard", "toclipboard", "set_clipboard", "syn.write_clipboard" })
+add("Network", { "queue_on_teleport", "queueonteleport", "syn.queue_on_teleport", "fluxus.queue_on_teleport" })
+add("Network", { "WebSocket.connect", "syn.websocket.connect" })
+
+local B64E = { "crypt.base64encode", "crypt.base64.encode", "crypt.base64_encode", "base64_encode", "base64.encode" }
+local B64D = { "crypt.base64decode", "crypt.base64.decode", "crypt.base64_decode", "base64_decode", "base64.decode" }
+add("Crypt", B64E, function(f) return f("S7x") == "Uzd4" end)
+add("Crypt", B64D, function(f) return f("Uzd4") == "S7x" end)
+add("Crypt", "crypt.generatekey", function(f)
+    local dec = fn(table.unpack(B64D))
+    local k = f()
+    return type(k) == "string" and ((not dec) or #dec(k) == 32)
+end)
+add("Crypt", "crypt.generatebytes", function(f)
+    local dec = fn(table.unpack(B64D))
+    local b = f(16)
+    return type(b) == "string" and ((not dec) or #dec(b) == 16)
+end)
+add("Crypt", "crypt.encrypt", function(f)
+    local gk, de = fn("crypt.generatekey"), fn("crypt.decrypt")
+    if not (gk and de) then return false end
+    local key = gk()
+    local enc, iv = f("S7x test", key, nil, "CBC")
+    return de(enc, key, iv, "CBC") == "S7x test"
+end)
+add("Crypt", "crypt.decrypt", function(f)
+    local gk, en = fn("crypt.generatekey"), fn("crypt.encrypt")
+    if not (gk and en) then return false end
+    local key = gk()
+    local enc, iv = en("S7x", key, nil, "CBC")
+    return f(enc, key, iv, "CBC") == "S7x"
+end)
+add("Crypt", "crypt.hash", function(f)
+    local h = f("S7x", "sha256")
+    return type(h) == "string" and #h >= 32
+end)
+add("Crypt", "lz4compress", function(f)
+    local raw = string.rep("S7x", 40)
+    local c = f(raw)
+    local d = fn("lz4decompress")
+    return type(c) == "string" and ((not d) or d(c, #raw) == raw)
+end)
+add("Crypt", "lz4decompress", function(f)
+    local c = fn("lz4compress")
+    if not c then return false end
+    local raw = string.rep("S7x", 40)
+    return f(c(raw), #raw) == raw
+end)
+
+add("Debug", "debug.getconstants", function(f)
+    local function a() print("S7xConst") end
+    for _, v in pairs(f(a)) do if v == "S7xConst" then return true end end
+    return false
+end)
+add("Debug", "debug.getconstant", function(f)
+    local function a() print("S7xConst") end
+    for i = 1, 8 do
+        local ok, v = pcall(f, a, i)
+        if ok and v == "S7xConst" then return true end
+    end
+    return false
+end)
+add("Debug", "debug.setconstant", function(f)
+    local gc = fn("debug.getconstant")
+    if not gc then return false end
+    local function a() return "S7xA" end
+    for i = 1, 8 do
+        local ok, v = pcall(gc, a, i)
+        if ok and v == "S7xA" then
+            f(a, i, "S7xB")
+            return a() == "S7xB"
+        end
+    end
+    return false
+end)
+add("Debug", "debug.getupvalues", function(f)
+    local up = { 5 }
+    local function a() return up[1] end
+    local u = f(a)
+    if type(u) ~= "table" then return false end
+    for _, v in pairs(u) do
+        if v == up then return true end
+    end
+    return false
+end)
+add("Debug", "debug.getupvalue", function(f)
+    local up = { 5 }
+    local function a() return up[1] end
+    return f(a, 1) == up
+end)
+add("Debug", "debug.setupvalue", function(f)
+    local up = { 5 }
+    local function a() return up[1] end
+    f(a, 1, { 9 })
+    return a() == 9
+end)
+add("Debug", "debug.getproto", function(f)
+    local function a()
+        local function inner() return true end
+        return inner
+    end
+    return type(f(a, 1)) == "function"
+end)
+add("Debug", "debug.getprotos", function(f)
+    local function a()
+        local function x() end
+        local function y() end
+        return x, y
+    end
+    local p = f(a)
+    return type(p) == "table" and #p >= 2
+end)
+add("Debug", "debug.getstack", function(f)
+    local function a()
+        local v = string.rep("S7x", 2)
+        for lvl = 1, 2 do
+            for idx = 1, 6 do
+                local ok, r = pcall(f, lvl, idx)
+                if ok and r == v then return true end
+            end
+        end
+        return false
+    end
+    return a()
+end)
+add("Debug", "debug.setstack", function(f)
+    local function a()
+        return "fail", f(1, 1, "ok")
+    end
+    return a() == "ok"
+end)
+add("Debug", "debug.getinfo", function(f) return type(f(print)) == "table" end)
+
+local function killDrawing(d)
+    pcall(function() d:Remove() end)
+    pcall(function() d:Destroy() end)
+end
+add("Drawing", "Drawing.new", function(f)
+    local d = f("Square")
+    d.Visible = false
+    killDrawing(d)
+    return true
+end)
+add("Drawing", "isrenderobj", function(f)
+    local dn = fn("Drawing.new")
+    if not dn then return false end
+    local d = dn("Image")
+    local r = f(d)
+    killDrawing(d)
+    return r == true and f({}) == false
+end)
+add("Drawing", "getrenderproperty", function(f)
+    local dn = fn("Drawing.new")
+    if not dn then return false end
+    local d = dn("Square")
+    local r = f(d, "Visible")
+    killDrawing(d)
+    return type(r) == "boolean"
+end)
+add("Drawing", "setrenderproperty", function(f)
+    local dn = fn("Drawing.new")
+    if not dn then return false end
+    local d = dn("Square")
+    f(d, "Visible", false)
+    local ok = d.Visible == false
+    killDrawing(d)
+    return ok
+end)
+add("Drawing", "cleardrawcache")
+
+add("Input", { "mouse1click" })
+add("Input", { "mouse1press" })
+add("Input", { "mouse1release" })
+add("Input", { "mouse2click" })
+add("Input", { "mousemoverel", "mousemove" })
+add("Input", { "mousescroll" })
+add("Input", { "keypress" })
+add("Input", { "keyrelease" })
+add("Input", { "isrbxactive", "isgameactive" }, function(f) return type(f()) == "boolean" end)
+
+add("Misc", { "identifyexecutor", "getexecutorname" }, function(f) return type(f()) == "string" end)
+add("Misc", "setfpscap")
+add("Misc", { "messagebox" })
+add("Misc", { "saveinstance", "syn.saveinstance" })
+
+local UNC_COUNT = #TESTS
+
+local SYSTEM = {}
+local function sys(name, test, timeout)
+    table.insert(SYSTEM, { cat = "System", names = { name }, name = name, test = test, timeout = timeout, system = true })
+end
+sys("game:HttpGet", function()
+    local r = game:HttpGet("https://www.roblox.com/robots.txt")
+    return type(r) == "string" and #r > 0
+end, 10)
+sys("require", function()
+    local mod = nil
+    pcall(function()
+        local glm = fn("getloadedmodules")
+        if glm then
+            for _, m in ipairs(glm()) do
+                if typeof(m) == "Instance" and m:IsA("ModuleScript") and m:IsDescendantOf(game:GetService("ReplicatedStorage")) then
+                    mod = m
+                    break
+                end
+            end
+        end
+    end)
+    if not mod then
+        pcall(function()
+            mod = game:GetService("ReplicatedStorage"):FindFirstChildWhichIsA("ModuleScript", true)
+        end)
+    end
+    if not mod then return "skip" end
+    local ok = pcall(require, mod)
+    return ok
+end, 6)
+sys("VirtualInputManager", function()
+    local vim = game:GetService("VirtualInputManager")
+    return typeof(vim) == "Instance"
+end)
+sys("gui_parent", function()
+    local g = Instance.new("ScreenGui")
+    g.Name = "S7xCompatProbe"
+    local parent = nil
+    local gh = fn("gethui", "get_hidden_gui")
+    if gh then pcall(function() parent = gh() end) end
+    if not parent then pcall(function() parent = game:GetService("CoreGui") end) end
+    local ok = pcall(function() g.Parent = parent end)
+    if not ok or g.Parent == nil then
+        ok = pcall(function() g.Parent = LP:WaitForChild("PlayerGui", 5) end)
+    end
+    local good = ok and g.Parent ~= nil
+    g:Destroy()
+    return good
+end)
+sys("HttpService JSON", function()
+    local t = HttpService:JSONDecode(HttpService:JSONEncode({ a = 1, b = "S7x" }))
+    return t.a == 1 and t.b == "S7x"
+end)
+sys("TweenService", function()
+    local v = Instance.new("NumberValue")
+    local tw = TweenService:Create(v, TweenInfo.new(0.05), { Value = 1 })
+    tw:Play()
+    task.wait(0.15)
+    local ok = v.Value == 1
+    v:Destroy()
+    return ok
+end)
+
+local FEATURES = {
+    { pt = "Carregar o S7x (loadstring + HttpGet)", en = "Load S7x (loadstring + HttpGet)", req = { "loadstring", "game:HttpGet" }, w = 3 },
+    { pt = "Interface do painel", en = "Panel interface", req = { "gui_parent", "TweenService" }, w = 3 },
+    { pt = "Salvar configura\195\167\195\181es e perfis", en = "Save settings and profiles", req = { "writefile", "readfile", "isfile" }, w = 3 },
+    { pt = "Sincroniza\195\167\195\163o online (tags, cargos, banco)", en = "Online sync (tags, ranks, database)", req = { "request", "HttpService JSON" }, w = 3 },
+    { pt = "Cliques e teclas virtuais (instrumentos)", en = "Virtual clicks and keys (instruments)", req = { "VirtualInputManager" }, w = 2 },
+    { pt = "Prote\195\167\195\181es e hooks (anti-kick)", en = "Protections and hooks (anti-kick)", req = { "hookmetamethod", "getnamecallmethod", "newcclosure", "checkcaller" }, w = 2 },
+    { pt = "Intera\195\167\195\181es autom\195\161ticas (ba\195\186s, merman, toque)", en = "Auto interactions (chests, merman, touch)", req = { "fireproximityprompt", "firetouchinterest" }, w = 2 },
+    { pt = "Auto Trader e leitura do jogo", en = "Auto Trader and game reading", req = { "require" }, w = 2 },
+    { pt = "Auto executar ao trocar de servidor", en = "Auto execute on server hop", req = { "queue_on_teleport" }, w = 1 },
+    { pt = "Copiar IDs, links e laudos", en = "Copy IDs, links and reports", req = { "setclipboard" }, w = 1 },
+    { pt = "Anti-AFK e sinais do jogo", en = "Anti-AFK and game signals", req = { "getconnections", "firesignal" }, w = 1 },
+    { pt = "ESP e desenhos na tela", en = "ESP and screen drawings", req = { "Drawing.new" }, w = 1 },
+    { pt = "Gr\195\161ficos 4K (grama animada)", en = "4K graphics (animated grass)", req = { "sethiddenproperty" }, w = 1 },
+    { pt = "Interface protegida (gethui/cloneref)", en = "Protected UI (gethui/cloneref)", req = { "gethui", "cloneref" }, w = 1 },
+    { pt = "Limite de FPS", en = "FPS cap", req = { "setfpscap" }, w = 1 },
+}
+
+local C_BG = Color3.fromRGB(12, 12, 18)
+local C_CARD = Color3.fromRGB(20, 19, 30)
+local C_LINE = Color3.fromRGB(52, 44, 78)
+local C_ACC = Color3.fromRGB(170, 0, 255)
+local C_TEXT = Color3.fromRGB(240, 238, 248)
+local C_MUTED = Color3.fromRGB(150, 146, 170)
+local C_OK = Color3.fromRGB(0, 220, 140)
+local C_WARN = Color3.fromRGB(255, 200, 60)
+local C_BAD = Color3.fromRGB(255, 70, 90)
+
+local function new(class, props, parent)
+    local o = Instance.new(class)
+    for k, v in pairs(props or {}) do o[k] = v end
+    if parent then o.Parent = parent end
+    return o
+end
+local function corner(o, r) new("UICorner", { CornerRadius = UDim.new(0, r or 8) }, o) end
+local function stroke(o, c, t) new("UIStroke", { Color = c or C_LINE, Thickness = t or 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, o) end
+
+local gui = new("ScreenGui", { Name = "S7xCompatCheck", ResetOnSpawn = false, IgnoreGuiInset = true,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 9999 })
+do
+    local parent = nil
+    local gh = fn("gethui", "get_hidden_gui")
+    if gh then pcall(function() parent = gh() end) end
+    local ok = parent and pcall(function() gui.Parent = parent end)
+    if not ok or gui.Parent == nil then ok = pcall(function() gui.Parent = game:GetService("CoreGui") end) end
+    if not ok or gui.Parent == nil then gui.Parent = LP:WaitForChild("PlayerGui") end
+end
+GENV.S7xCompatGui = gui
+
+local win = new("Frame", { Size = UDim2.fromOffset(340, 440), Position = UDim2.fromScale(0.5, 0.5),
+    AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = C_BG }, gui)
+corner(win, 14)
+stroke(win, C_ACC, 1.4)
+do
+    local cam = workspace.CurrentCamera
+    local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+    local sc = math.clamp(math.min(vp.X / 400, vp.Y / 500), 0.6, 1.15)
+    new("UIScale", { Scale = sc }, win)
+end
+
+new("TextLabel", { Size = UDim2.new(1, -24, 0, 20), Position = UDim2.fromOffset(12, 12), BackgroundTransparency = 1,
+    Text = TXT.title, Font = Enum.Font.GothamBlack, TextSize = 13, TextColor3 = C_TEXT,
+    TextXAlignment = Enum.TextXAlignment.Left }, win)
+local execLbl = new("TextLabel", { Size = UDim2.new(1, -24, 0, 14), Position = UDim2.fromOffset(12, 32), BackgroundTransparency = 1,
+    Text = "", Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = C_MUTED,
+    TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd }, win)
+
+local progBg = new("Frame", { Size = UDim2.new(1, -24, 0, 8), Position = UDim2.fromOffset(12, 56), BackgroundColor3 = C_CARD }, win)
+corner(progBg, 4)
+local progFill = new("Frame", { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = C_ACC, BorderSizePixel = 0 }, progBg)
+corner(progFill, 4)
+local progLbl = new("TextLabel", { Size = UDim2.new(1, -24, 0, 14), Position = UDim2.fromOffset(12, 68), BackgroundTransparency = 1,
+    Text = "", Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = C_MUTED,
+    TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd }, win)
+
+local function scoreBox(x, label)
+    local box = new("Frame", { Size = UDim2.new(0.5, -18, 0, 70), Position = UDim2.new(x, x == 0 and 12 or 6, 0, 90),
+        BackgroundColor3 = C_CARD }, win)
+    corner(box, 10)
+    stroke(box, C_LINE)
+    local big = new("TextLabel", { Size = UDim2.new(1, 0, 0, 40), Position = UDim2.fromOffset(0, 8), BackgroundTransparency = 1,
+        Text = "--", Font = Enum.Font.GothamBlack, TextSize = 30, TextColor3 = C_TEXT }, box)
+    new("TextLabel", { Size = UDim2.new(1, -8, 0, 14), Position = UDim2.new(0, 4, 0, 50), BackgroundTransparency = 1,
+        Text = label, Font = Enum.Font.GothamBold, TextSize = 9, TextColor3 = C_MUTED, TextScaled = false,
+        TextTruncate = Enum.TextTruncate.AtEnd }, box)
+    return big
+end
+local uncBig = scoreBox(0, TXT.unc)
+local s7xBig = scoreBox(0.5, TXT.s7x)
+
+local verdictLbl = new("TextLabel", { Size = UDim2.new(1, -24, 0, 20), Position = UDim2.fromOffset(12, 166), BackgroundTransparency = 1,
+    Text = "", Font = Enum.Font.GothamBlack, TextSize = 13, TextColor3 = C_TEXT }, win)
+
+local list = new("ScrollingFrame", { Size = UDim2.new(1, -24, 0, 170), Position = UDim2.fromOffset(12, 190),
+    BackgroundColor3 = C_CARD, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = C_ACC,
+    CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y }, win)
+corner(list, 10)
+new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, list)
+new("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6), PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }, list)
+local listN = 0
+local function listLine(text, color, bold)
+    listN = listN + 1
+    new("TextLabel", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1,
+        LayoutOrder = listN, Text = text, TextWrapped = true, Font = bold and Enum.Font.GothamBlack or Enum.Font.Gotham,
+        TextSize = bold and 10 or 10, TextColor3 = color or C_TEXT, TextXAlignment = Enum.TextXAlignment.Left }, list)
+end
+
+local sendLbl = new("TextLabel", { Size = UDim2.new(1, -24, 0, 30), Position = UDim2.fromOffset(12, 363), BackgroundTransparency = 1,
+    Text = TXT.privacy, Font = Enum.Font.Gotham, TextSize = 9, TextColor3 = C_MUTED, TextWrapped = true,
+    TextXAlignment = Enum.TextXAlignment.Left }, win)
+
+local copyBtn = new("TextButton", { Size = UDim2.new(0.5, -18, 0, 30), Position = UDim2.fromOffset(12, 398), BackgroundColor3 = C_ACC,
+    Text = TXT.copy, Font = Enum.Font.GothamBlack, TextSize = 10, TextColor3 = Color3.new(1, 1, 1), AutoButtonColor = true }, win)
+corner(copyBtn, 8)
+local closeBtn = new("TextButton", { Size = UDim2.new(0.5, -18, 0, 30), Position = UDim2.new(0.5, 6, 0, 398), BackgroundColor3 = C_CARD,
+    Text = TXT.close, Font = Enum.Font.GothamBlack, TextSize = 10, TextColor3 = C_TEXT, AutoButtonColor = true }, win)
+corner(closeBtn, 8)
+stroke(closeBtn, C_LINE)
+closeBtn.MouseButton1Click:Connect(function()
+    GENV.S7xCompatGui = nil
+    gui:Destroy()
+end)
+
+do
+    local dragging, startPos, startInput = false, nil, nil
+    win.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging, startPos, startInput = true, win.Position, input.Position
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local d = input.Position - startInput
+            win.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+end
+
+local function readCode(res)
+    if type(res) ~= "table" then return nil end
+    local code = tonumber(res.StatusCode or res.Status or res.status_code or res.statusCode)
+    if not code and res.Success == true then code = 200 end
+    return code
+end
+
+local function readChannel(res)
+    local ch = nil
+    pcall(function()
+        local d = HttpService:JSONDecode(res.Body)
+        ch = d and (d.channel_id or (d.data and d.data.channel_id))
+    end)
+    return ch
+end
+
+local function postWebhook(payload, onRoute)
+    local body = HttpService:JSONEncode(payload)
+    local tried = {}
+    local req = fn("request", "http_request", "syn.request", "http.request", "fluxus.request")
+
+    local function try(name, url)
+        if onRoute then pcall(onRoute, name) end
+        local res, ok = nil, false
+        for attempt = 1, 2 do
+            local headers = { ["Content-Type"] = "application/json" }
+            if attempt == 1 then headers["User-Agent"] = "S7xCompat/" .. CHECK_VERSION end
+            ok, res = pcall(req, { Url = url, Method = "POST", Headers = headers, Body = body })
+            if ok then break end
+        end
+        local code = ok and readCode(res) or nil
+        if code and code >= 200 and code < 300 then
+            local ch = readChannel(res)
+            table.insert(tried, name .. " " .. code .. (ch and (" \226\128\162 canal " .. tostring(ch)) or ""))
+            return true
+        end
+        local why = nil
+        if ok and type(res) == "table" then
+            pcall(function()
+                local d = HttpService:JSONDecode(res.Body)
+                why = d and (d.error or d.message)
+            end)
+        elseif not ok then
+            why = string.sub(tostring(res), 1, 60)
+        end
+        table.insert(tried, name .. " " .. tostring(code or (ok and "?" or "erro")) .. (why and (" " .. tostring(why)) or ""))
+        return false
+    end
+
+    if req then
+        if try("relay", RELAY_URL) then
+            return "sent", table.concat(tried, " \226\128\162 ")
+        end
+        task.wait(1.5)
+        if try("relay #2", RELAY_URL) then
+            return "sent", table.concat(tried, " \226\128\162 ")
+        end
+    else
+        table.insert(tried, "sem request()")
+    end
+
+    do
+        if onRoute then pcall(onRoute, "HttpPost") end
+        local ok, resp = pcall(function() return game:HttpPost(RELAY_URL, body, "application/json") end)
+        if ok then
+            local ch = nil
+            pcall(function() ch = HttpService:JSONDecode(resp).channel_id end)
+            if ch then
+                table.insert(tried, "HttpPost 200 \226\128\162 canal " .. tostring(ch))
+                return "sent", table.concat(tried, " \226\128\162 ")
+            end
+            table.insert(tried, "HttpPost sem confirma\195\167\195\163o")
+            return "unconfirmed", table.concat(tried, " \226\128\162 ")
+        end
+    end
+    table.insert(tried, "HttpPost x")
+    return "fail", table.concat(tried, " \226\128\162 ")
+end
+
+local executorName, executorVersion = "Unknown", ""
+pcall(function()
+    local idf = fn("identifyexecutor", "getexecutorname")
+    if idf then
+        local n, v = idf()
+        executorName = tostring(n or "Unknown")
+        executorVersion = v and tostring(v) or ""
+    end
+end)
+execLbl.Text = executorName .. (executorVersion ~= "" and (" " .. executorVersion) or "") .. "  \226\128\162  S7x " .. S7X_BUILD
+
+local function S7xMain()
+local function runOne(item)
+    local f, used
+    if item.system then
+        f, used = true, item.name
+    else
+        f, used = first(table.unpack(item.names))
+    end
+    local r = { name = item.name, cat = item.cat, via = used }
+    if f == nil then
+        r.status = "missing"
+        return r
+    end
+    if not item.test then
+        r.status = "pass"
+        return r
+    end
+    local done, ok, ret = false, false, nil
+    local th = task.spawn(function()
+        local s, v = pcall(item.test, f)
+        ok, ret, done = s, v, true
+    end)
+    local t0 = os.clock()
+    while not done and os.clock() - t0 < (item.timeout or 4) do task.wait() end
+    if not done then
+        pcall(task.cancel, th)
+        r.status, r.err = "fail", "timeout"
+        return r
+    end
+    if ok and ret ~= false and ret ~= nil then
+        r.status = "pass"
+    else
+        r.status = "fail"
+        r.err = ok and "wrong result" or tostring(ret)
+    end
+    return r
+end
+
+local RISKY = { getnamecallmethod = true, hookmetamethod = true, ["debug.setstack"] = true, ["debug.getstack"] = true,
+    getgc = true, getinstances = true, getnilinstances = true, getreg = true }
+local all = {}
+for _, t in ipairs(TESTS) do if not RISKY[t.name] then table.insert(all, t) end end
+for _, t in ipairs(TESTS) do if RISKY[t.name] then table.insert(all, t) end end
+for _, t in ipairs(SYSTEM) do table.insert(all, t) end
+
+local results, byName = {}, {}
+local budgetStart = os.clock()
+for i, item in ipairs(all) do
+    progLbl.Text = TXT.testing .. ": " .. item.name
+    progFill.Size = UDim2.new(i / #all, 0, 1, 0)
+    local r
+    if os.clock() - budgetStart > 45 and not item.system then
+        r = { name = item.name, cat = item.cat, status = "fail", err = "skipped (time)" }
+    else
+        r = runOne(item)
+    end
+    table.insert(results, r)
+    byName[r.name] = r
+    if i % 4 == 0 then task.wait() end
+end
+do
+    local ordered = {}
+    for _, t in ipairs(TESTS) do table.insert(ordered, byName[t.name]) end
+    for _, t in ipairs(SYSTEM) do table.insert(ordered, byName[t.name]) end
+    results = ordered
+end
+
+pcall(function()
+    local isf, df = fn("isfolder"), fn("delfolder")
+    if isf and df and isf(TEST_DIR) then df(TEST_DIR) end
+end)
+
+progLbl.Text = TXT.measuring
+local frames, t0 = 0, os.clock()
+local conn = RunService.RenderStepped:Connect(function() frames = frames + 1 end)
+task.wait(2)
+conn:Disconnect()
+local fps = math.floor(frames / math.max(os.clock() - t0, 0.001) + 0.5)
+local memMb = 0
+pcall(function() memMb = math.floor(Stats:GetTotalMemoryUsageMb() + 0.5) end)
+local pingMs = 0
+pcall(function() pingMs = math.floor(LP:GetNetworkPing() * 1000 + 0.5) end)
+if pingMs <= 0 then
+    pcall(function() pingMs = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue() + 0.5) end)
+end
+local device = "PC"
+if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
+    device = "Mobile"
+elseif UserInputService.GamepadEnabled and not UserInputService.KeyboardEnabled then
+    device = "Console"
+end
+
+local uncPass, uncFailList = 0, {}
+for i = 1, UNC_COUNT do
+    local r = results[i]
+    if r.status == "pass" then
+        uncPass = uncPass + 1
+    else
+        table.insert(uncFailList, r.name .. (r.status == "missing" and " (missing)" or (" (" .. tostring(r.err or "fail") .. ")")))
+    end
+end
+local uncPct = math.floor(uncPass / UNC_COUNT * 100 + 0.5)
+
+local wTotal, wOk, featLines, featMissing, criticalFail = 0, 0, {}, {}, nil
+for _, ft in ipairs(FEATURES) do
+    local okAll, why = true, {}
+    for _, req in ipairs(ft.req) do
+        local r = byName[req]
+        if not r or r.status ~= "pass" then
+            okAll = false
+            table.insert(why, req)
+        end
+    end
+    wTotal = wTotal + ft.w
+    local label = PT and ft.pt or ft.en
+    if okAll then
+        wOk = wOk + ft.w
+    else
+        table.insert(featMissing, label .. " [" .. table.concat(why, ", ") .. "]")
+        if ft.w >= 3 and not criticalFail then criticalFail = label end
+    end
+    table.insert(featLines, { label = label, ok = okAll, why = why, w = ft.w })
+end
+local s7xPct = math.floor(wOk / wTotal * 100 + 0.5)
+
+local verdict, vColor, vInt
+if criticalFail then
+    verdict, vColor, vInt = TXT.v_block, C_BAD, 0xFF465A
+elseif s7xPct >= 90 then
+    verdict, vColor, vInt = TXT.v_full, C_OK, 0x00DC8C
+elseif s7xPct >= 70 then
+    verdict, vColor, vInt = TXT.v_part, C_WARN, 0xFFC83C
+else
+    verdict, vColor, vInt = TXT.v_bad, C_BAD, 0xFF465A
+end
+
+progFill.Size = UDim2.new(1, 0, 1, 0)
+progLbl.Text = string.format("%s \226\128\162 %s %s \226\128\162 %d FPS \226\128\162 %d MB \226\128\162 %d ms", TXT.done, TXT.device, device, fps, memMb, pingMs)
+uncBig.Text = uncPct .. "%"
+uncBig.TextColor3 = uncPct >= 85 and C_OK or (uncPct >= 60 and C_WARN or C_BAD)
+s7xBig.Text = s7xPct .. "%"
+s7xBig.TextColor3 = vColor
+verdictLbl.Text = verdict .. (criticalFail and (" \226\128\162 " .. criticalFail) or "")
+verdictLbl.TextColor3 = vColor
+
+listLine(TXT.features, C_ACC, true)
+for _, fl in ipairs(featLines) do
+    listLine((fl.ok and "OK   " or "X    ") .. fl.label .. (fl.ok and "" or ("  (" .. table.concat(fl.why, ", ") .. ")")),
+        fl.ok and C_OK or (fl.w >= 3 and C_BAD or C_WARN))
+end
+listLine(" ", C_MUTED)
+listLine(TXT.failed .. string.format(" (%d/%d)", UNC_COUNT - uncPass, UNC_COUNT), C_ACC, true)
+if #uncFailList == 0 then
+    listLine(TXT.none, C_OK)
+else
+    for _, s in ipairs(uncFailList) do listLine("X    " .. s, C_MUTED) end
+end
+
+local function plainReport()
+    local lines = {
+        "S7x Compat Check v" .. CHECK_VERSION .. " \226\128\162 S7x " .. S7X_BUILD,
+        "Executor: " .. executorName .. " " .. executorVersion,
+        string.format("UNC: %d%% (%d/%d)", uncPct, uncPass, UNC_COUNT),
+        string.format("S7x: %d%% \226\128\162 %s", s7xPct, verdict),
+        string.format("%s: %s \226\128\162 %d FPS \226\128\162 %d MB \226\128\162 %d ms", TXT.device, device, fps, memMb, pingMs),
+        "",
+        TXT.features .. ":",
+    }
+    for _, fl in ipairs(featLines) do
+        table.insert(lines, (fl.ok and "[OK] " or "[X]  ") .. fl.label .. (fl.ok and "" or (" (" .. table.concat(fl.why, ", ") .. ")")))
+    end
+    table.insert(lines, "")
+    table.insert(lines, TXT.failed .. ":")
+    if #uncFailList == 0 then table.insert(lines, TXT.none) end
+    for _, s in ipairs(uncFailList) do table.insert(lines, "- " .. s) end
+    return table.concat(lines, "\n")
+end
+
+copyBtn.MouseButton1Click:Connect(function()
+    local sc = fn("setclipboard", "toclipboard", "set_clipboard", "syn.write_clipboard")
+    if sc and pcall(sc, plainReport()) then
+        copyBtn.Text = TXT.copied
+        task.delay(1.5, function() if copyBtn.Parent then copyBtn.Text = TXT.copy end end)
+    end
+end)
+
+local function clip(s, max)
+    s = tostring(s or "")
+    if #s > max then s = string.sub(s, 1, max - 4) .. "\n..." end
+    if s == "" then s = "-" end
+    return s
+end
+
+local function sendReport(onRoute)
+    local stampFile = "S7xCompat_last.txt"
+    local last = tonumber(GENV.S7xCompatLastSend) or 0
+    pcall(function()
+        local isf, rf = fn("isfile"), fn("readfile")
+        if isf and rf and isf(stampFile) then last = math.max(last, tonumber(rf(stampFile)) or 0) end
+    end)
+    if os.time() - last < SEND_COOLDOWN then return "cooldown" end
+
+    local featText = {}
+    for _, fl in ipairs(featLines) do
+        table.insert(featText, (fl.ok and "\226\156\133 " or (fl.w >= 3 and "\226\155\148 " or "\226\154\160\239\184\143 ")) .. fl.label)
+    end
+    local userLine = "-"
+    pcall(function() userLine = string.format("%s (@%s) \226\128\162 %d", LP.DisplayName, LP.Name, LP.UserId) end)
+
+    local payload = {
+        username = "S7x Compat Check",
+        allowed_mentions = { parse = {} },
+        embeds = { {
+            title = clip("Laudo \226\128\162 " .. executorName .. (executorVersion ~= "" and (" " .. executorVersion) or ""), 250),
+            color = vInt,
+            fields = {
+                { name = "UNC", value = string.format("**%d%%** (%d/%d)", uncPct, uncPass, UNC_COUNT), inline = true },
+                { name = "Compatibilidade S7x", value = string.format("**%d%%**", s7xPct), inline = true },
+                { name = "Veredito", value = clip(verdict .. (criticalFail and (" \226\128\162 " .. criticalFail) or ""), 1024), inline = true },
+                { name = "Dispositivo", value = string.format("%s \226\128\162 %d FPS \226\128\162 %d MB \226\128\162 %d ms", device, fps, memMb, pingMs), inline = false },
+                { name = "Usu\195\161rio", value = clip(userLine, 1024), inline = true },
+                { name = "Jogo", value = tostring(game.PlaceId), inline = true },
+                { name = "Recursos do S7x", value = clip(table.concat(featText, "\n"), 1024), inline = false },
+                { name = string.format("Fun\195\167\195\181es UNC com falha (%d)", #uncFailList),
+                    value = clip(#uncFailList == 0 and "Nenhuma" or ("```\n" .. table.concat(uncFailList, "\n") .. "\n```"), 1020), inline = false },
+            },
+            footer = { text = "S7x Compat Check v" .. CHECK_VERSION .. " \226\128\162 S7x " .. S7X_BUILD },
+            timestamp = DateTime.now():ToIsoDate(),
+        } },
+    }
+
+    local lastField = payload.embeds[1].fields[8]
+    if string.sub(lastField.value, 1, 3) == "```" and string.sub(lastField.value, -3) ~= "```" then
+        lastField.value = string.sub(lastField.value, 1, 1016) .. "\n```"
+    end
+
+    local state, detail = postWebhook(payload, onRoute)
+    if state == "unconfirmed" then return "unconfirmed", detail end
+    if state == "sent" then
+        local now = os.time()
+        GENV.S7xCompatLastSend = now
+        pcall(function()
+            local wf = fn("writefile")
+            if wf then wf(stampFile, tostring(now)) end
+        end)
+        return "sent", detail
+    end
+    return "fail", detail
+end
+
+sendLbl.Text = TXT.sending
+task.spawn(function()
+    local okSend, state, detail = pcall(sendReport, function(route)
+        if sendLbl.Parent then sendLbl.Text = TXT.sending .. " (" .. route .. ")" end
+    end)
+    if not okSend then state, detail = "fail", tostring(state) end
+    if not sendLbl.Parent then return end
+    if state == "sent" then
+        sendLbl.Text = TXT.sent .. " \226\128\162 " .. tostring(detail)
+        sendLbl.TextColor3 = C_OK
+    elseif state == "cooldown" then
+        sendLbl.Text = TXT.cooldown
+        sendLbl.TextColor3 = C_WARN
+    elseif state == "unconfirmed" then
+        sendLbl.Text = (PT and "Enviado sem confirma\195\167\195\163o" or "Sent without confirmation") .. " (" .. tostring(detail) .. ")"
+        sendLbl.TextColor3 = C_WARN
+    else
+        sendLbl.Text = TXT.sendfail .. " (" .. tostring(detail or "?") .. ")"
+        sendLbl.TextColor3 = C_BAD
+    end
+end)
+end
+
+local okMain, errMain = xpcall(S7xMain, function(e)
+    return tostring(e) .. "\n" .. tostring(debug.traceback())
+end)
+if not okMain then
+    warn("[S7x Compat] " .. tostring(errMain))
+    pcall(function()
+        progLbl.Text = "Error: " .. string.sub(string.gsub(tostring(errMain), "\n.*", ""), 1, 180)
+        progLbl.TextColor3 = C_BAD
+        sendLbl.Text = TXT.sending
+    end)
+    task.spawn(function()
+        if GENV.S7xCompatErrSent then return end
+        GENV.S7xCompatErrSent = true
+        local errText = tostring(errMain)
+        if #errText > 1800 then errText = string.sub(errText, 1, 1800) end
+        local okSend, sstate, detail = pcall(postWebhook, {
+            username = "S7x Compat Check",
+            allowed_mentions = { parse = {} },
+            embeds = { {
+                title = "Erro no laudo \226\128\162 " .. executorName .. (executorVersion ~= "" and (" " .. executorVersion) or ""),
+                color = 0xFF465A,
+                description = "```\n" .. errText .. "\n```",
+                footer = { text = "S7x Compat Check v" .. CHECK_VERSION .. " \226\128\162 S7x " .. S7X_BUILD },
+                timestamp = DateTime.now():ToIsoDate(),
+            } },
+        })
+        if sendLbl.Parent then
+            local good = okSend and sstate == "sent"
+            sendLbl.Text = good and (TXT.sent .. " \226\128\162 " .. tostring(detail))
+                or (TXT.sendfail .. " (" .. tostring(okSend and detail or sstate) .. ")")
+            sendLbl.TextColor3 = good and C_OK or C_BAD
+        end
+    end)
+end
